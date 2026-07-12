@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  # --- INFRASTRUCTURE ---
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: nexus_kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REREPLICATION_FACTOR: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
+      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
+      CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Qk'
+    networks:
+      - nexus-network
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: nexus_redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass nexussecurepassword123
+    networks:
+      - nexus-network
+    volumes:
+      - redis_data:/data
+
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: nexus_influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=nexus_admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=nexus_telemetry_password
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=nexus_enterprise_super_secret_token_123
+      - DOCKER_INFLUXDB_INIT_ORG=nexus_enterprise
+      - DOCKER_INFLUXDB_INIT_BUCKET=fleet_telemetry
+    networks:
+      - nexus-network
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexus_postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=nexus_db_user
+      - POSTGRES_PASSWORD=nexus_db_password
+      - POSTGRES_DB=nexus_core_ledger
+    networks:
+      - nexus-network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  # --- APPLICATION SERVICES ---
+  ap-consumer:
+    build: .
+    container_name: nexus_consumer
+    depends_on: [kafka, redis, influxdb]
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - REDIS_PASSWORD=nexussecurepassword123
+    networks:
+      - nexus-network
+
+  dashboard-bridge:
+    build: ./dashboard
+    container_name: nexus_bridge
+    ports:
+      - "3001:3001"
+    depends_on: [redis]
+    networks:
+      - nexus-network
+
+networks:
+  nexus-network:
+    driver: bridge
+
+volumes:
+  kafka_data:
+  redis_data:
+  influxdb_data:
+  postgres_data:
